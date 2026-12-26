@@ -1,1231 +1,501 @@
-# ASP.NET Core Backend Tutorial (Beginner-Friendly)
+# ASP.NET Core (Empty) + PostgreSQL Cheat Sheet
 
-A practical introduction to building a backend using **C# and ASP.NET
-Core Web API**.
+**Stack:** .NET 10 (LTS) · Controllers · EF Core · pgAdmin 4 (local) · Neon (cloud DB) · Render (hosting)
 
-This tutorial builds a small **Task Manager API**. You will learn how a
-backend receives requests, validates data, works with a database, and
-returns responses to a frontend such as React, Flutter, or JavaScript.
+Examples use a project named `MyApi` and a `Product` resource.
 
-> **Target:** Beginner who knows basic C#\
-> **Tools:** .NET SDK, Visual Studio Code or Visual Studio, and a Supabase project with PostgreSQL\
-> **Project type:** ASP.NET Core Web API\
-> **Note:** Commands and APIs may vary slightly between .NET versions.
-> Use the current supported .NET SDK installed on your computer.
+---
 
-------------------------------------------------------------------------
+## 1. Setup
 
-# 1. What Is a Backend?
+```bash
+dotnet new web -n MyApi -f net10.0      # "ASP.NET Core Empty" template
+cd MyApi
+dotnet new gitignore
 
-A backend is the part of an application that runs on a server. It
-handles the application's data and rules.
-
-For example, in a task manager:
-
--   The frontend displays the task list.
--   The backend receives requests such as "show my tasks" or "create a
-    task."
--   The database stores the tasks.
--   The backend sends the result back to the frontend.
-
-## How the parts communicate
-
-``` text
-User
- |
- v
-Frontend (React / Flutter / Mobile App)
- |
- | HTTP request (GET, POST, PUT, DELETE)
- v
-ASP.NET Core Web API
- |
- | C# business logic
- v
-Database (SQLite / SQL Server / PostgreSQL)
- |
- v
-ASP.NET Core Web API
- |
- | JSON response
- v
-Frontend displays the result
+dotnet add package Npgsql.EntityFrameworkCore.PostgreSQL --version "10.*"
+dotnet add package Microsoft.EntityFrameworkCore.Design --version "10.*"
+dotnet tool install --global dotnet-ef --version "10.*"
 ```
 
-## Important terms
+`10.*` keeps the packages on the same major version as .NET 10.
 
-  Term       Meaning
-  ---------- -------------------------------------------------
-  API        A way for applications to communicate
-  Backend    Server-side code and application logic
-  Endpoint   A URL that performs a specific operation
-  HTTP       The protocol used for web requests
-  JSON       A common format for sending data
-  Database   Where application data is stored
-  CRUD       Create, Read, Update, and Delete
-  ORM        A tool that maps C# objects to database records
+### Folder structure
 
-------------------------------------------------------------------------
-
-# 2. Install the Required Tools
-
-Install these tools:
-
-1.  **.NET SDK** --- provides the compiler, runtime, and `dotnet`
-    command.
-2.  **Visual Studio** or **Visual Studio Code** --- for writing C# code.
-3.  **SQLite** --- a lightweight database. We will use it through Entity
-    Framework Core.
-
-Check whether .NET is installed:
-
-``` bash
-dotnet --version
+```
+MyApi/
+├── Controllers/ProductsController.cs
+├── Data/AppDbContext.cs
+├── Dtos/ProductDtos.cs
+├── Models/Product.cs
+├── Program.cs
+├── appsettings.json
+└── Dockerfile
 ```
 
-See the installed SDKs:
+---
 
-``` bash
-dotnet --list-sdks
-```
+## 2. Program.cs
 
-If the command is not recognized, install the .NET SDK and reopen your
-terminal.
+The Empty template has no controllers, so you add them yourself.
 
-------------------------------------------------------------------------
+```csharp
+using Microsoft.EntityFrameworkCore;
+using MyApi.Data;
 
-# 3. Create an ASP.NET Core Web API
-
-Open a terminal in the folder where you keep your projects.
-
-Create the project:
-
-``` bash
-dotnet new webapi -n TaskManagerApi
-cd TaskManagerApi
-```
-
-Open the folder in your editor:
-
-``` bash
-code .
-```
-
-Run the application:
-
-``` bash
-dotnet run
-```
-
-The terminal displays the local address where the API is running. It
-commonly looks like:
-
-``` text
-http://localhost:5000
-https://localhost:7000
-```
-
-Your actual ports may be different.
-
-Open the HTTPS or HTTP address in a browser. If the project includes
-OpenAPI/Swagger, open the Swagger URL shown by the project or in its
-launch settings.
-
-## What does `dotnet new webapi` do?
-
-It creates a starter ASP.NET Core API project with configuration and
-sample code.
-
-Common files:
-
-  File or folder                     Purpose
-  ---------------------------------- ---------------------------------------------------
-  `Program.cs`                       Configures and starts the application
-  `appsettings.json`                 Application settings
-  `Properties/launchSettings.json`   Local development launch settings
-  `Controllers/`                     API controllers, if using the controller template
-  `Models/`                          Data classes you create
-  `Data/`                            Database configuration and context you create
-
-The exact starter files depend on the template and SDK version.
-
-------------------------------------------------------------------------
-
-# 4. Understand `Program.cs`
-
-`Program.cs` is the application's starting point. It registers services
-and configures the HTTP request pipeline.
-
-A minimal API project may look similar to this:
-
-``` csharp
 var builder = WebApplication.CreateBuilder(args);
 
-// Register services here.
+// Render gives the app a PORT variable. Locally it is not set.
+var port = Environment.GetEnvironmentVariable("PORT");
+if (port is not null)
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+
+// Services (register BEFORE Build)
+builder.Services.AddControllers();
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 var app = builder.Build();
 
-// Configure middleware here.
-
-app.MapGet("/", () => "Task Manager API is running!");
+// Endpoints (AFTER Build)
+app.MapGet("/health", () => Results.Ok("healthy"));
+app.MapControllers();   // without this, every controller returns 404
 
 app.Run();
 ```
 
-Important parts:
+---
 
--   `WebApplication.CreateBuilder(args)` creates the application
-    builder.
--   `builder.Services` is where you register services your app needs.
--   `builder.Build()` creates the application.
--   `app.MapGet(...)` creates a GET endpoint.
--   `app.Run()` starts the web server.
+## 3. PostgreSQL (pgAdmin 4)
 
-## What is a service?
+1. Open pgAdmin 4 and connect to your local server.
+2. Right-click **Databases → Create → Database**, then name it `myapi_db`.
+3. Store the connection string in **user secrets**, so your password stays out of Git.
 
-A service is an object that provides functionality to other parts of
-your application.
-
-Examples:
-
--   Database context
--   Email sender
--   Authentication service
--   Business logic service
-
-ASP.NET Core uses **dependency injection (DI)** to create and provide
-registered services.
-
-------------------------------------------------------------------------
-
-# 5. Understand HTTP Methods
-
-An API commonly uses these HTTP methods:
-
-  Method   Purpose                  Example
-  -------- ------------------------ ----------------------
-  GET      Retrieve data            Get all tasks
-  POST     Create data              Add a task
-  PUT      Replace or update data   Update a task
-  PATCH    Partially update data    Mark a task complete
-  DELETE   Remove data              Delete a task
-
-Example endpoint URLs:
-
-``` text
-GET     /api/tasks
-GET     /api/tasks/5
-POST    /api/tasks
-PUT     /api/tasks/5
-DELETE  /api/tasks/5
+```bash
+dotnet user-secrets init
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=myapi_db;Username=postgres;Password=YOUR_PASSWORD"
 ```
 
-The number `5` is a route parameter. It identifies a specific task.
+---
 
-------------------------------------------------------------------------
+## 4. Model and DbContext
 
-# 6. Build Your First API Endpoint
+**Model** = the database table. **DbContext** = the bridge between C# and the database.
 
-For a simple first test, add this endpoint to `Program.cs` before
-`app.Run()`:
+```csharp
+// Models/Product.cs
+namespace MyApi.Models;
 
-``` csharp
-app.MapGet("/api/hello", () =>
+public class Product
 {
-    return Results.Ok(new
-    {
-        message = "Hello from ASP.NET Core!"
-    });
-});
-```
-
-Run the application and visit:
-
-``` text
-http://localhost:5000/api/hello
-```
-
-Use the actual port printed in your terminal.
-
-You should receive JSON similar to:
-
-``` json
-{
-  "message": "Hello from ASP.NET Core!"
+    public int Id { get; set; }                  // "Id" becomes the primary key
+    public string Name { get; set; } = "";
+    public decimal Price { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;   // Postgres needs UTC
 }
 ```
 
-`Results.Ok(...)` sends an HTTP `200 OK` response with the supplied
-data.
-
-------------------------------------------------------------------------
-
-# 7. Create a Task Model
-
-A **model** describes the data your application works with.
-
-Create a folder named `Models`.
-
-Inside it, create `TaskItem.cs`:
-
-``` csharp
-namespace TaskManagerApi.Models;
-
-public class TaskItem
-{
-    public int Id { get; set; }
-
-    public string Title { get; set; } = string.Empty;
-
-    public string? Description { get; set; }
-
-    public bool IsCompleted { get; set; }
-}
-```
-
-Explanation:
-
--   `Id` uniquely identifies a task.
--   `Title` stores the task name.
--   `Description` is optional because it uses `string?`.
--   `IsCompleted` stores whether the task is finished.
-
-The model is a C# representation of a task. Later, Entity Framework Core
-will map it to a database table.
-
-------------------------------------------------------------------------
-
-# 8. Learn CRUD with an In-Memory List First
-
-Before connecting a database, understand CRUD using a list.
-
-Add this to `Program.cs` before `app.Run()`:
-
-``` csharp
-using TaskManagerApi.Models;
-
-var tasks = new List<TaskItem>();
-var nextId = 1;
-
-app.MapGet("/api/tasks", () =>
-{
-    return Results.Ok(tasks);
-});
-
-app.MapGet("/api/tasks/{id:int}", (int id) =>
-{
-    var task = tasks.FirstOrDefault(t => t.Id == id);
-
-    return task is null
-        ? Results.NotFound()
-        : Results.Ok(task);
-});
-
-app.MapPost("/api/tasks", (TaskItem newTask) =>
-{
-    newTask.Id = nextId++;
-    tasks.Add(newTask);
-
-    return Results.Created($"/api/tasks/{newTask.Id}", newTask);
-});
-
-app.MapPut("/api/tasks/{id:int}", (int id, TaskItem updatedTask) =>
-{
-    var task = tasks.FirstOrDefault(t => t.Id == id);
-
-    if (task is null)
-        return Results.NotFound();
-
-    task.Title = updatedTask.Title;
-    task.Description = updatedTask.Description;
-    task.IsCompleted = updatedTask.IsCompleted;
-
-    return Results.Ok(task);
-});
-
-app.MapDelete("/api/tasks/{id:int}", (int id) =>
-{
-    var task = tasks.FirstOrDefault(t => t.Id == id);
-
-    if (task is null)
-        return Results.NotFound();
-
-    tasks.Remove(task);
-
-    return Results.NoContent();
-});
-```
-
-> If you use this example, remove or rename any existing endpoint with
-> the same route. Keep the required `using` statements at the top of the
-> file.
-
-## Test the endpoints
-
-Use Swagger (if available), Postman, or another API client.
-
-### Create a task
-
-Send:
-
-``` http
-POST /api/tasks
-Content-Type: application/json
-```
-
-Body:
-
-``` json
-{
-  "title": "Learn ASP.NET Core",
-  "description": "Build my first backend API",
-  "isCompleted": false
-}
-```
-
-### Get all tasks
-
-``` http
-GET /api/tasks
-```
-
-### Get one task
-
-``` http
-GET /api/tasks/1
-```
-
-### Update a task
-
-``` http
-PUT /api/tasks/1
-Content-Type: application/json
-```
-
-Body:
-
-``` json
-{
-  "title": "Learn ASP.NET Core Web API",
-  "description": "Practice CRUD operations",
-  "isCompleted": true
-}
-```
-
-### Delete a task
-
-``` http
-DELETE /api/tasks/1
-```
-
-## Important limitation
-
-The list exists only in application memory. When you stop and restart
-the API, the tasks disappear. It is useful for learning routes and HTTP
-methods, but real applications need persistent storage.
-
-------------------------------------------------------------------------
-
-# 9. Connect PostgreSQL (Supabase) with Entity Framework Core
-
-**Entity Framework Core (EF Core)** is an Object-Relational Mapper
-(ORM). It lets you work with database records using C# objects and LINQ.
-
-Install the PostgreSQL provider and EF Core design package:
-
-``` bash
-dotnet add package Npgsql.EntityFrameworkCore.PostgreSQL
-dotnet add package Microsoft.EntityFrameworkCore.Design
-```
-
-Install the EF Core command-line tool if you do not already have it:
-
-``` bash
-dotnet tool install --global dotnet-ef
-```
-
-If it is already installed, update it when necessary:
-
-``` bash
-dotnet tool update --global dotnet-ef
-```
-
-## Create the database context
-
-Create a folder named `Data`.
-
-Inside it, create `AppDbContext.cs`:
-
-``` csharp
+```csharp
+// Data/AppDbContext.cs
 using Microsoft.EntityFrameworkCore;
-using TaskManagerApi.Models;
+using MyApi.Models;
 
-namespace TaskManagerApi.Data;
+namespace MyApi.Data;
 
-public class AppDbContext : DbContext
+public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
-    public AppDbContext(DbContextOptions<AppDbContext> options)
-        : base(options)
-    {
-    }
-
-    public DbSet<TaskItem> Tasks => Set<TaskItem>();
+    public DbSet<Product> Products => Set<Product>();
 }
 ```
 
-A `DbContext` represents a session with the database.
+---
 
-`DbSet<TaskItem>` represents the collection of task records you can
-query and modify.
+## 5. Record DTOs and `[Required]`
 
-## Register the database in `Program.cs`
+A **DTO** (Data Transfer Object) is the shape of data going in or out of your API. It stops clients from setting fields like `Id` or `CreatedAt`. A **record** is a short way to declare one.
 
-Add these namespaces at the top:
+```csharp
+// Dtos/ProductDtos.cs
+using System.ComponentModel.DataAnnotations;
 
-``` csharp
-using Microsoft.EntityFrameworkCore;
-using TaskManagerApi.Data;
+namespace MyApi.Dtos;
+
+// Input: create
+public record CreateProductDto(
+    [Required, StringLength(100, MinimumLength = 2)] string Name,
+    [Required, Range(0.01, 1_000_000)] decimal? Price
+);
+
+// Input: update
+public record UpdateProductDto(
+    [Required, StringLength(100, MinimumLength = 2)] string Name,
+    [Required, Range(0.01, 1_000_000)] decimal? Price
+);
+
+// Output: response
+public record ProductResponseDto(int Id, string Name, decimal Price, DateTime CreatedAt);
 ```
 
-Before `builder.Build()`, register the context:
+### Rules to remember
 
-``` csharp
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseNpgsql(
-        builder.Configuration.GetConnectionString("DefaultConnection")));
+| Rule | Why |
+|---|---|
+| Write `[Required]`, **not** `[property: Required]` | MVC throws an error for `property:` targets on positional records |
+| Use `decimal?`, `int?`, `bool?` with `[Required]` | A non-nullable `decimal` silently becomes `0` when missing |
+| `[ApiController]` checks validation for you | Invalid input returns **400** automatically |
+
+### Validation attributes
+
+```csharp
+[Required]                          // must be present, not empty
+[StringLength(50)]                  // max length
+[StringLength(50, MinimumLength=3)] // min and max
+[MinLength(8)]  [MaxLength(20)]
+[Range(1, 100)]                     // number range
+[EmailAddress]
+[Phone]
+[Url]
+[RegularExpression(@"^[A-Z]{3}$")]
+[Compare("Password")]               // must match another field
+[Required(ErrorMessage = "Name is required.")]
 ```
 
-## Get your Supabase PostgreSQL connection details
+### `[Required]` vs `required`
 
-1. Open your project in the [Supabase Dashboard](https://supabase.com/dashboard).
-2. Open **Project Settings → Database**.
-3. Find the database connection information. Supabase may provide direct and pooled connection strings.
-4. Copy the connection string intended for your backend environment.
-
-Use the connection string recommended by Supabase for your hosting environment. Direct connections are suitable when your hosting platform supports IPv6; otherwise, use the appropriate Supavisor pooler connection string. Do not expose database credentials in frontend code.
-
-## Configure the connection string
-
-In `appsettings.json`, add or update the `ConnectionStrings` section:
-
-``` json
+```csharp
+public record LoginDto
 {
-  "ConnectionStrings": {
-    "DefaultConnection": "Host=YOUR_SUPABASE_DB_HOST;Port=5432;Database=postgres;Username=postgres;Password=YOUR_DATABASE_PASSWORD;SSL Mode=Require;Trust Server Certificate=true"
-  }
+    [Required, EmailAddress]
+    public required string Email { get; init; }     // property-style record
+
+    [Required, MinLength(8)]
+    public required string Password { get; init; }
 }
 ```
 
-Keep any other existing settings in the file. JSON does not allow
-comments or trailing commas.
+- `[Required]` is **validation** when a request arrives.
+- `required` is a **C# rule**: code must set the property when creating the object.
 
-## Create the database using migrations
+### Record extras
 
-A migration records changes to your database structure.
-
-Run:
-
-``` bash
-dotnet ef migrations add InitialCreate
-dotnet ef database update
+```csharp
+var copy = original with { Price = 99 };   // copy and change one value
 ```
 
-EF Core applies the migration to your Supabase PostgreSQL database and creates the required table. Unlike SQLite, the database is hosted by Supabase, so you do not create a local `.db` file.
+---
 
-If the command cannot find your `DbContext`, check that:
+## 6. Controllers Cheat Sheet
 
--   The context class is public.
--   The context is registered in `Program.cs`.
--   The project builds successfully.
--   You are running the command in the project folder.
+### Skeleton
 
-------------------------------------------------------------------------
-
-# 10. Use the Database in Your Endpoints
-
-Replace the in-memory list endpoints with database-backed endpoints.
-
-For example, in `Program.cs`, after building the app:
-
-``` csharp
-app.MapGet("/api/tasks", async (AppDbContext db) =>
+```csharp
+[ApiController]                  // auto validation and binding
+[Route("api/[controller]")]      // ProductsController -> /api/products
+public class ProductsController : ControllerBase   // ControllerBase = API, no views
 {
-    var tasks = await db.Tasks.ToListAsync();
-
-    return Results.Ok(tasks);
-});
-
-app.MapGet("/api/tasks/{id:int}", async (int id, AppDbContext db) =>
-{
-    var task = await db.Tasks.FindAsync(id);
-
-    return task is null
-        ? Results.NotFound()
-        : Results.Ok(task);
-});
-
-app.MapPost("/api/tasks", async (TaskItem newTask, AppDbContext db) =>
-{
-    db.Tasks.Add(newTask);
-    await db.SaveChangesAsync();
-
-    return Results.Created($"/api/tasks/{newTask.Id}", newTask);
-});
-
-app.MapPut("/api/tasks/{id:int}", async (
-    int id,
-    TaskItem updatedTask,
-    AppDbContext db) =>
-{
-    var task = await db.Tasks.FindAsync(id);
-
-    if (task is null)
-        return Results.NotFound();
-
-    task.Title = updatedTask.Title;
-    task.Description = updatedTask.Description;
-    task.IsCompleted = updatedTask.IsCompleted;
-
-    await db.SaveChangesAsync();
-
-    return Results.Ok(task);
-});
-
-app.MapDelete("/api/tasks/{id:int}", async (int id, AppDbContext db) =>
-{
-    var task = await db.Tasks.FindAsync(id);
-
-    if (task is null)
-        return Results.NotFound();
-
-    db.Tasks.Remove(task);
-    await db.SaveChangesAsync();
-
-    return Results.NoContent();
-});
+}
 ```
 
-The database context is injected into each endpoint through dependency
-injection.
+### Full CRUD controller
 
-`SaveChangesAsync()` commits the changes to the database.
-
-> Do not keep both the in-memory and database versions of the same
-> routes. Use one implementation.
-
-------------------------------------------------------------------------
-
-# 11. Understand the `async` and `await` Keywords
-
-Database operations can take time. ASP.NET Core supports asynchronous
-operations so a request does not need to block a thread while waiting
-for I/O.
-
-Example:
-
-``` csharp
-var tasks = await db.Tasks.ToListAsync();
-```
-
--   `async` allows a method or endpoint handler to use `await`.
--   `await` waits for an asynchronous operation to finish without
-    blocking the thread in the usual synchronous way.
--   `ToListAsync()` asynchronously retrieves the records.
-
-Use asynchronous EF Core methods for database operations in web APIs.
-
-------------------------------------------------------------------------
-
-# 12. Use DTOs Instead of Exposing Database Models
-
-A **DTO (Data Transfer Object)** defines the data your API accepts or
-returns.
-
-Why use DTOs?
-
--   Prevent clients from setting fields they should not control.
--   Avoid exposing internal database properties.
--   Control the shape of API responses.
--   Keep request and response contracts separate from database design.
-
-Create a folder named `Dtos`.
-
-Create `CreateTaskRequest.cs`:
-
-``` csharp
-namespace TaskManagerApi.Dtos;
-
-public record CreateTaskRequest(
-    string Title,
-    string? Description
-);
-```
-
-Create `UpdateTaskRequest.cs`:
-
-``` csharp
-namespace TaskManagerApi.Dtos;
-
-public record UpdateTaskRequest(
-    string Title,
-    string? Description,
-    bool IsCompleted
-);
-```
-
-A POST endpoint can accept the DTO:
-
-``` csharp
-app.MapPost("/api/tasks", async (
-    CreateTaskRequest request,
-    AppDbContext db) =>
-{
-    var task = new TaskItem
-    {
-        Title = request.Title,
-        Description = request.Description,
-        IsCompleted = false
-    };
-
-    db.Tasks.Add(task);
-    await db.SaveChangesAsync();
-
-    return Results.Created($"/api/tasks/{task.Id}", task);
-});
-```
-
-The client sends only the fields it is allowed to provide. The server
-decides the ID and initial completion state.
-
-------------------------------------------------------------------------
-
-# 13. Add Basic Validation
-
-Never assume that data sent by a frontend is valid. A user can send
-requests directly to your API.
-
-For a simple endpoint, validate the input:
-
-``` csharp
-app.MapPost("/api/tasks", async (
-    CreateTaskRequest request,
-    AppDbContext db) =>
-{
-    if (string.IsNullOrWhiteSpace(request.Title))
-    {
-        return Results.ValidationProblem(
-            new Dictionary<string, string[]>
-            {
-                ["title"] = ["Title is required."]
-            });
-    }
-
-    if (request.Title.Length > 100)
-    {
-        return Results.ValidationProblem(
-            new Dictionary<string, string[]>
-            {
-                ["title"] = ["Title cannot exceed 100 characters."]
-            });
-    }
-
-    var task = new TaskItem
-    {
-        Title = request.Title.Trim(),
-        Description = request.Description?.Trim()
-    };
-
-    db.Tasks.Add(task);
-    await db.SaveChangesAsync();
-
-    return Results.Created($"/api/tasks/{task.Id}", task);
-});
-```
-
-For larger projects, use validation attributes or a dedicated validation
-library and keep validation rules organized.
-
-------------------------------------------------------------------------
-
-# 14. Understand HTTP Status Codes
-
-Your API should return meaningful status codes.
-
-  -----------------------------------------------------------------------
-  Status                  Meaning                 When to use
-  ----------------------- ----------------------- -----------------------
-  200 OK                  Request succeeded       Successful GET or
-                                                  update
-
-  201 Created             Resource created        Successful POST
-
-  204 No Content          Succeeded with no       Successful DELETE
-                          response body           
-
-  400 Bad Request         Invalid request         Invalid input
-
-  401 Unauthorized        Authentication is       User is not
-                          missing or invalid      authenticated
-
-  403 Forbidden           User is authenticated   Insufficient permission
-                          but not allowed         
-
-  404 Not Found           Resource does not exist Invalid task ID
-
-  409 Conflict            Request conflicts with  Duplicate or
-                          current state           conflicting data
-
-  500 Internal Server     Unexpected server error Unhandled server
-  Error                                           problem
-  -----------------------------------------------------------------------
-
-Do not return `200 OK` for every situation. The status code helps the
-frontend understand what happened.
-
-------------------------------------------------------------------------
-
-# 15. Organize a Larger ASP.NET Core Project
-
-For a small learning API, Minimal APIs are convenient. For a larger
-application, you may prefer Controllers and separate services.
-
-A common structure is:
-
-``` text
-TaskManagerApi/
-|
-|-- Controllers/
-|   |-- TasksController.cs
-|
-|-- Data/
-|   |-- AppDbContext.cs
-|
-|-- Dtos/
-|   |-- CreateTaskRequest.cs
-|   |-- UpdateTaskRequest.cs
-|
-|-- Models/
-|   |-- TaskItem.cs
-|
-|-- Services/
-|   |-- TaskService.cs
-|
-|-- Repositories/
-|   |-- TaskRepository.cs
-|
-|-- Properties/
-|-- appsettings.json
-|-- Program.cs
-```
-
-### What does each layer do?
-
-  -----------------------------------------------------------------------
-  Layer                               Responsibility
-  ----------------------------------- -----------------------------------
-  Controller                          Receives HTTP requests and returns
-                                      HTTP responses
-
-  Service                             Contains business rules and
-                                      application operations
-
-  Repository                          Handles data access, if your
-                                      architecture uses this pattern
-
-  DbContext                           Communicates with the database
-                                      through EF Core
-
-  Model / Entity                      Represents stored application data
-
-  DTO                                 Defines data sent to or received
-                                      from clients
-  -----------------------------------------------------------------------
-
-Not every project needs a repository layer. EF Core's `DbContext`
-already provides data-access and unit-of-work behavior. Avoid adding
-layers without a clear reason.
-
-------------------------------------------------------------------------
-
-# 16. What Is a Controller?
-
-A controller groups related API endpoints.
-
-Create `Controllers/TasksController.cs`:
-
-``` csharp
+```csharp
+// Controllers/ProductsController.cs
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using TaskManagerApi.Data;
-using TaskManagerApi.Dtos;
-using TaskManagerApi.Models;
+using MyApi.Data;
+using MyApi.Dtos;
+using MyApi.Models;
 
-namespace TaskManagerApi.Controllers;
+namespace MyApi.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class TasksController : ControllerBase
+public class ProductsController(AppDbContext db) : ControllerBase
 {
-    private readonly AppDbContext _db;
-
-    public TasksController(AppDbContext db)
-    {
-        _db = db;
-    }
-
+    // GET /api/products?search=pen
     [HttpGet]
-    public async Task<ActionResult<List<TaskItem>>> GetAll()
+    public async Task<ActionResult<List<ProductResponseDto>>> GetAll([FromQuery] string? search)
     {
-        var tasks = await _db.Tasks.ToListAsync();
+        var query = db.Products.AsNoTracking();
 
-        return Ok(tasks);
+        if (!string.IsNullOrWhiteSpace(search))
+            query = query.Where(p => EF.Functions.ILike(p.Name, $"%{search}%"));
+
+        return await query
+            .OrderBy(p => p.Id)
+            .Select(p => new ProductResponseDto(p.Id, p.Name, p.Price, p.CreatedAt))
+            .ToListAsync();
     }
 
+    // GET /api/products/5
     [HttpGet("{id:int}")]
-    public async Task<ActionResult<TaskItem>> GetById(int id)
+    public async Task<ActionResult<ProductResponseDto>> GetById(int id)
     {
-        var task = await _db.Tasks.FindAsync(id);
+        var p = await db.Products.FindAsync(id);
+        if (p is null) return NotFound();
 
-        if (task is null)
-            return NotFound();
-
-        return Ok(task);
+        return ToDto(p);
     }
 
+    // POST /api/products
     [HttpPost]
-    public async Task<ActionResult<TaskItem>> Create(
-        CreateTaskRequest request)
+    public async Task<ActionResult<ProductResponseDto>> Create(CreateProductDto dto)
     {
-        if (string.IsNullOrWhiteSpace(request.Title))
-            return BadRequest("Title is required.");
+        var product = new Product { Name = dto.Name, Price = dto.Price!.Value };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
 
-        var task = new TaskItem
-        {
-            Title = request.Title.Trim(),
-            Description = request.Description?.Trim()
-        };
-
-        _db.Tasks.Add(task);
-        await _db.SaveChangesAsync();
-
-        return CreatedAtAction(
-            nameof(GetById),
-            new { id = task.Id },
-            task);
-    }
-}
-```
-
-Register controllers in `Program.cs`:
-
-``` csharp
-builder.Services.AddControllers();
-
-var app = builder.Build();
-
-app.MapControllers();
-
-app.Run();
-```
-
-Also register the database context as shown earlier. Do not add a second
-`builder.Build()` or `app.Run()` if they already exist.
-
-The controller route `[Route("api/[controller]")]` uses the controller
-name without the `Controller` suffix. `TasksController` therefore uses
-`/api/tasks`.
-
-------------------------------------------------------------------------
-
-# 17. Connect a Frontend to Your API
-
-A frontend sends HTTP requests to your backend.
-
-Example using JavaScript `fetch`:
-
-``` javascript
-async function getTasks() {
-    const response = await fetch("https://localhost:7000/api/tasks");
-
-    if (!response.ok) {
-        throw new Error("Failed to load tasks.");
+        return CreatedAtAction(nameof(GetById), new { id = product.Id }, ToDto(product));
     }
 
-    return await response.json();
-}
-```
-
-Example for creating a task:
-
-``` javascript
-async function createTask() {
-    const response = await fetch("https://localhost:7000/api/tasks", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-            title: "Study ASP.NET Core",
-            description: "Practice API development"
-        })
-    });
-
-    if (!response.ok) {
-        throw new Error("Failed to create task.");
-    }
-
-    return await response.json();
-}
-```
-
-Replace the sample URL with the actual address and port where your API
-is running.
-
-## What is CORS?
-
-**CORS (Cross-Origin Resource Sharing)** is a browser security
-mechanism. It controls whether a frontend hosted on one origin can call
-an API hosted on another origin.
-
-For example:
-
-``` text
-Frontend: http://localhost:5173
-Backend:  https://localhost:7000
-```
-
-These are different origins.
-
-Configure a development CORS policy in `Program.cs`:
-
-``` csharp
-builder.Services.AddCors(options =>
-{
-    options.AddPolicy("FrontendPolicy", policy =>
+    // PUT /api/products/5
+    [HttpPut("{id:int}")]
+    public async Task<IActionResult> Update(int id, UpdateProductDto dto)
     {
-        policy
-            .WithOrigins("http://localhost:5173")
-            .AllowAnyHeader()
-            .AllowAnyMethod();
-    });
-});
+        var p = await db.Products.FindAsync(id);
+        if (p is null) return NotFound();
+
+        p.Name = dto.Name;
+        p.Price = dto.Price!.Value;
+        await db.SaveChangesAsync();
+
+        return NoContent();
+    }
+
+    // DELETE /api/products/5
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var p = await db.Products.FindAsync(id);
+        if (p is null) return NotFound();
+
+        db.Products.Remove(p);
+        await db.SaveChangesAsync();
+
+        return NoContent();
+    }
+
+    private static ProductResponseDto ToDto(Product p) =>
+        new(p.Id, p.Name, p.Price, p.CreatedAt);
+}
 ```
 
-After building the app, but before mapping endpoints, add:
+### Return types
 
-``` csharp
-app.UseCors("FrontendPolicy");
+| Method | Status | Use when |
+|---|---|---|
+| `Ok(data)` | 200 | Success with data |
+| `CreatedAtAction(...)` | 201 | New item created |
+| `NoContent()` | 204 | Success, nothing to return |
+| `BadRequest(msg)` | 400 | Invalid request |
+| `Unauthorized()` | 401 | Not logged in |
+| `Forbid()` | 403 | Logged in but not allowed (needs authentication set up) |
+| `NotFound()` | 404 | Item does not exist |
+| `Conflict(msg)` | 409 | Duplicate data |
+| `StatusCode(500)` | any | Custom code |
+
+- `IActionResult`: returns a status, with any or no data.
+- `ActionResult<T>`: returns `T` **or** a status. Prefer this when returning data.
+
+---
+
+## 7. Routes Cheat Sheet
+
+Final URL = `[Route]` on the class + the path on the method.
+
+### HTTP verbs
+
+```csharp
+[HttpGet]       // read
+[HttpPost]      // create
+[HttpPut]       // replace
+[HttpPatch]     // partial update
+[HttpDelete]    // delete
 ```
 
-Use the exact frontend origin, including its scheme and port. Do not use
-unrestricted CORS in production unless there is a specific, justified
-requirement.
+### Route patterns (with `[Route("api/[controller]")]`)
 
-------------------------------------------------------------------------
-
-# 18. Authentication: What Comes Next?
-
-Authentication answers: **Who are you?**
-
-Authorization answers: **What are you allowed to do?**
-
-A common API authentication approach is **JWT bearer authentication**.
-
-Typical flow:
-
-``` text
-1. User enters username and password.
-2. Frontend sends credentials to POST /api/auth/login.
-3. Backend verifies the password against a stored password hash.
-4. Backend creates a signed access token.
-5. Frontend stores the token using an appropriate secure strategy.
-6. Frontend sends the token with protected API requests.
-7. Backend validates the token and identifies the user.
+```csharp
+[HttpGet]                        // /api/products
+[HttpGet("featured")]            // /api/products/featured
+[HttpGet("{id}")]                // /api/products/5
+[HttpGet("{id:int}/reviews")]    // /api/products/5/reviews
+[HttpGet("{categoryId:int}/items/{itemId:int}")]   // two parameters
+[HttpGet("page/{page:int?}")]    // optional parameter
+[HttpGet("sort/{by=name}")]      // default value
+[HttpGet("[action]")]            // uses the method name
+[HttpGet("/api/status")]         // leading "/" ignores the class route
 ```
 
-A protected request commonly includes:
+### Route constraints
 
-``` http
-Authorization: Bearer YOUR_ACCESS_TOKEN
+| Constraint | Matches |
+|---|---|
+| `{id:int}` | integers |
+| `{id:guid}` | GUIDs |
+| `{active:bool}` | true or false |
+| `{date:datetime}` | dates |
+| `{name:alpha}` | letters only |
+| `{id:min(1)}` | 1 or higher |
+| `{age:range(18,60)}` | 18 to 60 |
+| `{code:length(6)}` | exactly 6 characters |
+| `{slug:minlength(3)}` | 3 characters or more |
+| `{id:int:min(1)}` | combined |
+
+A URL that fails a constraint returns **404**, not 400.
+
+### Where data comes from
+
+```csharp
+[FromRoute] int id                        // /products/5
+[FromQuery] string? search                // /products?search=pen
+[FromBody] CreateProductDto dto           // JSON body
+[FromHeader(Name = "X-Api-Key")] string key
+[FromForm] IFormFile file                 // file upload
+[FromServices] AppDbContext db            // dependency injection
 ```
 
-Important security rules:
+With `[ApiController]`, route values, query values and DTO bodies are detected automatically.
 
--   Never store plain-text passwords.
--   Hash passwords with a suitable password-hashing algorithm or
-    established identity framework.
--   Do not hardcode production signing keys or database passwords.
--   Keep secrets in development secrets or a secure production secret
-    store.
--   Use HTTPS.
--   Validate authorization on the backend. Hiding a button in the
-    frontend is not security.
--   Give each user access only to the records they are allowed to
-    access.
+---
 
-JWT authentication is a separate topic and should be implemented
-carefully. Do not copy a random token-generation example into a
-production system.
+## 8. Migrations
 
-------------------------------------------------------------------------
+A **migration** turns your C# models into database tables.
 
-# 19. Useful `dotnet` Commands
-
-  Command                            Purpose
-  ---------------------------------- ------------------------------------
-  `dotnet new webapi -n MyApi`       Create a Web API project
-  `dotnet new console -n MyApp`      Create a console project
-  `dotnet run`                       Build and run the project
-  `dotnet build`                     Compile the project
-  `dotnet watch run`                 Run with development file watching
-  `dotnet add package PackageName`   Install a NuGet package
-  `dotnet list package`              List installed packages
-  `dotnet restore`                   Restore dependencies
-  `dotnet clean`                     Clean build outputs
-  `dotnet ef migrations add Name`    Create a database migration
-  `dotnet ef database update`        Apply migrations to the database
-
-------------------------------------------------------------------------
-
-# 20. Common Beginner Problems
-
-## The API does not start
-
-Try:
-
-``` bash
-dotnet build
-dotnet run
-```
-
-Read the first meaningful error in the terminal. Check whether another
-process is already using the configured port.
-
-## The frontend cannot call the API
-
-Check:
-
-1.  Is the backend running?
-2.  Is the frontend using the correct API URL and port?
-3.  Is the request using the correct HTTP method?
-4.  Is the CORS origin configured correctly?
-5.  Is the browser reporting a CORS error, a network error, or an HTTP
-    error?
-
-These are different problems and require different fixes.
-
-## The database is not updating
-
-Try:
-
-``` bash
+```bash
+dotnet ef migrations add InitialCreate   # create the migration file
+dotnet ef database update                # apply it to the database
 dotnet ef migrations list
-dotnet ef database update
+dotnet ef migrations remove              # remove the last unapplied one
 ```
 
-Make sure you are using the intended connection string and database
-file.
+Run `add` and `update` again every time you change a model (use a new name).
 
-## The API returns 404
+---
 
-Check the route, HTTP method, controller registration, and endpoint
-mapping.
+## 9. Test Locally
 
-For example, `/api/tasks` is not the same route as `/tasks`.
+```bash
+dotnet run      # check the terminal for your localhost port
+```
 
-## The API returns 400
+```http
+### MyApi.http  (change the port to yours)
+@host = http://localhost:5000
 
-Inspect the response body. It may contain validation errors or indicate
-that the JSON request does not match the expected DTO.
+GET {{host}}/api/products
 
-------------------------------------------------------------------------
+###
+POST {{host}}/api/products
+Content-Type: application/json
 
-# 21. Beginner Practice Project: Task Manager API
+{ "name": "Ballpen", "price": 12.50 }
 
-Build this project without copying every line immediately. Try each
-requirement yourself.
+###
+DELETE {{host}}/api/products/1
+```
 
-## Required features
+---
 
--   [ ] Create a task
--   [ ] Display all tasks
--   [ ] Display one task by ID
--   [ ] Update a task
--   [ ] Delete a task
--   [ ] Store tasks in Supabase PostgreSQL
--   [ ] Validate that a task title is not empty
--   [ ] Return appropriate HTTP status codes
--   [ ] Test all endpoints using Swagger or Postman
+## 10. Neon (Cloud PostgreSQL)
 
-## Optional improvements
+1. Sign up at neon.com and create a project (pick a Singapore region if offered, it is close to the Philippines).
+2. Click **Connect** and select **.NET** if offered.
+3. Convert the string to Npgsql format if you got a `postgresql://` URL.
 
--   [ ] Add a due date
--   [ ] Add task priority: Low, Medium, High
--   [ ] Search tasks by title
--   [ ] Filter completed and incomplete tasks
--   [ ] Add pagination
--   [ ] Add user registration and login
--   [ ] Ensure users can access only their own tasks
--   [ ] Connect a React or Flutter frontend
+```
+Neon URL:  postgresql://USER:PASSWORD@ep-xxx.aws.neon.tech/neondb?sslmode=require
 
-## Suggested endpoint design
+Npgsql:    Host=ep-xxx.aws.neon.tech;Database=neondb;Username=USER;Password=PASSWORD;SSL Mode=VerifyFull
+```
 
-  Method   Endpoint            Purpose
-  -------- ------------------- ---------------
-  GET      `/api/tasks`        Get all tasks
-  GET      `/api/tasks/{id}`   Get one task
-  POST     `/api/tasks`        Create a task
-  PUT      `/api/tasks/{id}`   Update a task
-  DELETE   `/api/tasks/{id}`   Delete a task
+4. Turn **Connection pooling off** to get the direct host (no `-pooler`), then create your tables from your PC:
 
-------------------------------------------------------------------------
+```bash
+dotnet ef database update --connection "Host=ep-xxx.aws.neon.tech;Database=neondb;Username=USER;Password=PASSWORD;SSL Mode=VerifyFull"
+```
 
-# 22. Recommended Learning Order
+- **Direct** connection: for migrations.
+- **Pooled** (`-pooler`) connection: for the running app.
 
-Learn these topics in order:
+pgAdmin 4 can also connect to Neon: **Register → Server**, enter the host, username and password, and set SSL mode to **Require**.
 
-1.  C# classes, objects, properties, methods, and interfaces
-2.  HTTP methods, status codes, JSON, and REST API concepts
-3.  ASP.NET Core routing and endpoints
-4.  Models and DTOs
-5.  Dependency injection
-6.  Entity Framework Core and SQL
-7.  CRUD operations
-8.  Validation and error handling
-9.  Controllers and service organization
-10. CORS and frontend integration
-11. Authentication with JWT or ASP.NET Core Identity
-12. Authorization, security, and deployment
+---
 
-Do not rush into authentication or deployment before you understand
-basic CRUD and database operations.
+## 11. Deploy to Render
 
-------------------------------------------------------------------------
+Render has no native .NET runtime option, so use **Docker**.
 
-# 23. Quick Knowledge Check
+### Dockerfile (same folder as `MyApi.csproj`)
 
-Try answering these questions without looking back.
+```dockerfile
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY MyApi.csproj .
+RUN dotnet restore
+COPY . .
+RUN dotnet publish MyApi.csproj -c Release -o /app
 
-1.  What is the difference between a frontend and a backend?
-2.  What is an API endpoint?
-3.  When should you use GET instead of POST?
-4.  What does CRUD stand for?
-5.  What is the purpose of a model?
-6.  What is a DTO, and why is it useful?
-7.  What does `DbContext` do?
-8.  Why do we call `SaveChangesAsync()`?
-9.  What is the difference between 401 and 403?
-10. What problem does CORS solve?
-11. What is the difference between authentication and authorization?
-12. Why should a backend validate data even if the frontend already
-    validates it?
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+COPY --from=build /app .
+ENTRYPOINT ["dotnet", "MyApi.dll"]
+```
 
-## Final reminder
+### .dockerignore
 
-A backend is more than a collection of endpoints. A good backend also
-has clear data models, validation, secure access rules, reliable
-database operations, meaningful error responses, and maintainable code
-organization.
+```
+bin/
+obj/
+.git/
+```
 
-**Your first goal:** Build and test the Task Manager CRUD API with
-SQLite. Once it works, connect it to a frontend.
+### Push to GitHub
+
+```bash
+git init
+git add .
+git commit -m "Initial API"
+git branch -M main
+git remote add origin https://github.com/YOUR_NAME/MyApi.git
+git push -u origin main
+```
+
+### Create the service
+
+1. Render Dashboard → **New → Web Service** → connect your repo.
+2. Language: **Docker**. Choose the **Free** instance and a region near your Neon database.
+3. Add the environment variable:
+
+| Key | Value |
+|---|---|
+| `ConnectionStrings__DefaultConnection` | your pooled Neon string in Npgsql format |
+
+The double underscore `__` means `:` in .NET configuration.
+
+4. Set **Health Check Path** to `/health` and deploy.
+5. Test `https://your-app.onrender.com/api/products`.
+
+---
+
+## 12. Common Errors
+
+| Problem | Fix |
+|---|---|
+| All routes give 404 | Add `AddControllers()` and `MapControllers()` |
+| `relation "Products" does not exist` | Run `dotnet ef database update` on that database |
+| `password authentication failed` | Check username and password |
+| Connection string is null on Render | Check the `__` in the variable name |
+| `Cannot write DateTime with Kind=...` | Use `DateTime.UtcNow` |
+| Render: no open ports detected | Keep the `PORT` code in `Program.cs` |
+| First request is very slow | Free services sleep when idle |
+
+---
+
+## Quick Workflow
+
+```
+Model → DbContext → DTOs → Controller → Migration → Test → Neon → Render
+```
